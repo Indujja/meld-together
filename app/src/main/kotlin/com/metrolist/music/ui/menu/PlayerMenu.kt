@@ -242,6 +242,8 @@ fun PlayerMenu(
     val listenTogetherManager = LocalListenTogetherManager.current
     val listenTogetherRoleState = listenTogetherManager?.role?.collectAsStateWithLifecycle(initialValue = com.metrolist.music.listentogether.RoomRole.NONE)
     val isListenTogetherGuest = listenTogetherRoleState?.value == com.metrolist.music.listentogether.RoomRole.GUEST
+    // Guests have the same controls as the host; the flag above only adds "Resync" for them.
+    val restrictListenTogetherGuest = false
     val pendingSuggestions by listenTogetherManager?.pendingSuggestions?.collectAsStateWithLifecycle(initialValue = emptyList())
         ?: remember { mutableStateOf(emptyList()) }
 
@@ -399,7 +401,7 @@ fun PlayerMenu(
             NewActionGrid(
                 actions =
                     listOfNotNull(
-                        if (!isListenTogetherGuest) {
+                        if (!restrictListenTogetherGuest) {
                             NewAction(
                                 icon = {
                                     Icon(
@@ -476,7 +478,7 @@ fun PlayerMenu(
                     } else {
                         emptyList()
                     },
-                columns = if (isListenTogetherGuest) 2 else 3,
+                columns = if (restrictListenTogetherGuest) 2 else 3,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 16.dp),
             )
         }

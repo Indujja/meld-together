@@ -316,17 +316,6 @@ fun ListenTogetherScreen(
                     }
                 }
 
-                // Pending suggestions (host only)
-                if (isHost && pendingSuggestions.isNotEmpty()) {
-                    item {
-                        PendingSuggestionsSection(
-                            suggestions = pendingSuggestions,
-                            onApprove = { listenTogetherManager.approveSuggestion(it) },
-                            onReject = { listenTogetherManager.rejectSuggestion(it, "Rejected by host") },
-                        )
-                    }
-                }
-
                 // Leave room button
                 item {
                     Button(

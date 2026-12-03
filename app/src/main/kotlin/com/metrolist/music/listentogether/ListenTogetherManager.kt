@@ -165,7 +165,9 @@ class ListenTogetherManager
                     reason: Int,
                 ) {
                     try {
-                        if (isSyncing || !isHost || !isInRoom) return
+                        if (isSyncing || !isInRoom) return
+                        // Guests share only what they did themselves, not audio focus or unplugged headphones.
+                        if (!isHost && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) return
 
                         val connection = playerConnection ?: return
                         if (connection.allowInternalSync) return
@@ -175,6 +177,9 @@ class ListenTogetherManager
 
                         // ALWAYS ensure track is synced before play/pause
                         val currentTrackId = player.currentMediaItem?.mediaId
+                        if (!isHost && currentTrackId != null && currentTrackId == roomTrackId()) {
+                            lastSyncedTrackId = currentTrackId
+                        }
                         if (currentTrackId != null && currentTrackId != lastSyncedTrackId) {
                             Timber
                                 .tag(TAG)
@@ -212,6 +217,21 @@ class ListenTogetherManager
                         val position = player.currentPosition
                         val currentTrackId = player.currentMediaItem?.mediaId
 
+                        if (!isHost) {
+                            // A guest sends only what differs from the room, so applying the room's
+                            // own broadcast can never echo back.
+                            val roomPlaying = roomState.value?.isPlaying == true
+                            if (playWhenReady == roomPlaying) return
+                            Timber.tag(TAG).d("Guest sending ${if (playWhenReady) "PLAY" else "PAUSE"} at $position")
+                            client.sendPlaybackAction(
+                                if (playWhenReady) PlaybackActions.PLAY else PlaybackActions.PAUSE,
+                                trackId = currentTrackId,
+                                position = position,
+                            )
+                            lastSyncedIsPlaying = playWhenReady
+                            return
+                        }
+
                         if (playWhenReady) {
                             Timber.tag(TAG).d("Host sending PLAY at position $position (track: $currentTrackId)")
                             client.sendPlaybackAction(PlaybackActions.PLAY, trackId = currentTrackId, position = position)
@@ -231,14 +251,24 @@ class ListenTogetherManager
                     reason: Int,
                 ) {
                     try {
-                        if (isSyncing || !isHost || !isInRoom) return
+                        if (isSyncing || !isInRoom) return
                         if (mediaItem == null) return
+                        // A song ending on its own happens on every phone; the host shares that one.
+                        if (!isHost &&
+                            (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+                        ) {
+                            return
+                        }
 
                         val connection = playerConnection ?: return
                         if (connection.allowInternalSync) return
                         val player = connection.player
 
                         val trackId = mediaItem.mediaId
+                        if (!isHost && trackId == roomTrackId()) {
+                            lastSyncedTrackId = trackId
+                            return
+                        }
                         if (trackId == lastSyncedTrackId) return
 
                         // Get metadata and send track change
@@ -274,8 +304,10 @@ class ListenTogetherManager
                     reason: Int,
                 ) {
                     try {
-                        if (isSyncing || !isHost || !isInRoom) return
+                        if (isSyncing || !isInRoom) return
                         if (playerConnection?.allowInternalSync == true) return
+                        // A guest's jump to another song is shared as a track change, not a seek.
+                        if (!isHost && oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return
 
                         // Only send seek if it was a user-initiated seek
                         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
@@ -317,11 +349,8 @@ class ListenTogetherManager
 
                 playerConnection = connection
 
-                // Set up playback blocking for guests
-                connection?.shouldBlockPlaybackChanges = {
-                    // Block if we're in a room as a guest (not host)
-                    isInRoom && !isHost
-                }
+                // Guests have full control: nothing is blocked
+                connection?.shouldBlockPlaybackChanges = { false }
 
                 // Add listener if in room
                 if (connection != null && isInRoom) {
@@ -337,9 +366,9 @@ class ListenTogetherManager
                     // Hook up restart action
                     connection.onRestartSong = {
                         try {
-                            if (isHost && !isSyncing) {
+                            if (!isSyncing) {
                                 val trackId = connection.player.currentMediaItem?.mediaId
-                                Timber.tag(TAG).d("Host Restart Song triggered (sending 1ms as 0ms workaround, track: $trackId)")
+                                Timber.tag(TAG).d("Restart Song triggered (sending 1ms as 0ms workaround, track: $trackId)")
                                 client.sendPlaybackAction(PlaybackActions.SEEK, trackId = trackId, position = 1L)
                             }
                         } catch (e: Exception) {
@@ -348,13 +377,16 @@ class ListenTogetherManager
                     }
                 }
 
-                // Start/stop queue observation based on role
-                if (connection != null && isInRoom && isHost) {
+                // Every member shares queue edits; heartbeat and volume stay with the host
+                if (connection != null && isInRoom) {
                     startQueueSyncObservation()
+                } else {
+                    stopQueueSyncObservation()
+                }
+                if (connection != null && isInRoom && isHost) {
                     startHeartbeat()
                     startVolumeSyncObservation()
                 } else {
-                    stopQueueSyncObservation()
                     stopHeartbeat()
                     stopVolumeSyncObservation()
                 }
@@ -424,9 +456,24 @@ class ListenTogetherManager
                             }
                         } else if (newRole != RoomRole.HOST && wasHost) {
                             Timber.tag(TAG).d("Role changed from HOST, stopping sync services")
-                            stopQueueSyncObservation()
+                            if (newRole == RoomRole.NONE) stopQueueSyncObservation()
                             stopHeartbeat()
                             stopVolumeSyncObservation()
+                        }
+                        if (newRole == RoomRole.GUEST) {
+                            // Guests share their own changes too, so they need the same listeners as the host.
+                            val connection = playerConnection
+                            if (connection != null) {
+                                if (!playerListenerRegistered) {
+                                    try {
+                                        connection.player.addListener(playerListener)
+                                        playerListenerRegistered = true
+                                    } catch (e: Exception) {
+                                        Timber.tag(TAG).e(e, "Failed to add player listener for guest")
+                                    }
+                                }
+                                startQueueSyncObservation()
+                            }
                         }
                         updateGuestMuteState()
                     } catch (e: Exception) {
@@ -506,14 +553,25 @@ class ListenTogetherManager
 
                 is ListenTogetherEvent.PlaybackSync -> {
                     Timber.tag(TAG).d("PlaybackSync received: ${event.action.action}")
-                    // Guests handle all sync actions. Host should also apply queue ops.
+                    // Every member applies what the others did, host included. Queue ops are
+                    // always applied, as before.
                     val actionType = event.action.action
                     val isQueueOp =
                         actionType == PlaybackActions.QUEUE_ADD ||
                             actionType == PlaybackActions.QUEUE_REMOVE ||
                             actionType == PlaybackActions.QUEUE_CLEAR
-                    if (!isHost || isQueueOp) {
+                    val origin = event.action.originUserIdOrNull
+                    // A server that does not say who acted keeps the old rule: the host acted.
+                    val fromSelf = if (origin == null) isHost else origin == userId.value
+                    if (isQueueOp || !fromSelf) {
                         handlePlaybackSync(event.action)
+                        if (!fromSelf) {
+                            // What the room now plays is in sync; do not resend it as our own change.
+                            roomState.value?.let { state ->
+                                lastSyncedTrackId = state.currentTrackOrNull?.id ?: lastSyncedTrackId
+                                lastSyncedIsPlaying = state.isPlaying
+                            }
+                        }
                     }
                 }
 
@@ -527,7 +585,7 @@ class ListenTogetherManager
 
                 is ListenTogetherEvent.BufferComplete -> {
                     Timber.tag(TAG).d("BufferComplete for track: ${event.trackId}")
-                    if (!isHost && bufferingTrackId == event.trackId) {
+                    if (bufferingTrackId == event.trackId) {
                         bufferCompleteReceivedForTrack = event.trackId
                         applyPendingSyncIfReady()
                     }
@@ -1842,7 +1900,7 @@ class ListenTogetherManager
          * Internal track change - bypasses isSyncing check for initial state sync
          */
         private fun sendTrackChangeInternal(metadata: MediaMetadata) {
-            if (!isHost) return
+            if (!isInRoom) return
 
             // Use a default duration of 3 minutes if duration is 0 or negative
             val durationMs = if (metadata.duration > 0) metadata.duration.toLong() * 1000 else 180000L
@@ -1887,6 +1945,8 @@ class ListenTogetherManager
             )
         }
 
+        private fun roomTrackId(): String? = roomState.value?.currentTrackOrNull?.id
+
         private fun startQueueSyncObservation() {
             if (queueObserverJob?.isActive == true) return
 
@@ -1900,9 +1960,12 @@ class ListenTogetherManager
                             }
                         }?.distinctUntilChanged()
                         ?.collectLatest { tracks ->
-                            if (!isHost || !isInRoom || isSyncing) return@collectLatest
+                            if (!isInRoom || isSyncing) return@collectLatest
 
                             delay(500) // Debounce rapid playlist manipulations
+                            if (!isInRoom || isSyncing) return@collectLatest
+                            // Only real edits: the queue the room already has is never resent.
+                            if (tracks.map { it.id } == roomState.value?.queue?.map { it.id }) return@collectLatest
 
                             Timber.tag(TAG).d("Sending SYNC_QUEUE with ${tracks.size} items")
                             val queueTitle =

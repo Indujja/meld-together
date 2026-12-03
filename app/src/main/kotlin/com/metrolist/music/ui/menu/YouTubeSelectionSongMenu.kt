@@ -69,7 +69,7 @@ fun YouTubeSelectionSongMenu(
     }
 
     val listenTogetherManager = com.metrolist.music.LocalListenTogetherManager.current
-    val isGuest = listenTogetherManager?.isInRoom == true && listenTogetherManager.isHost == false
+    val isGuest = false // Listen Together guests have the same controls as the host
 
     var downloadState by remember {
         mutableIntStateOf(Download.STATE_STOPPED)

@@ -81,6 +81,9 @@ message PlaybackActionPayload {
   int64 server_time = 9;
   uint64 revision = 10;
   int64 captured_at_server_time = 11;
+  bool replace_queue = 12;
+  // Server -> client: member whose action produced this broadcast.
+  string origin_user_id = 13;
 }
 
 message PingPayload {

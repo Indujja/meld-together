@@ -111,7 +111,7 @@ fun AlbumScreen(
     val coroutineScope = rememberCoroutineScope()
     val playerConnection = LocalPlayerConnection.current ?: return
     val listenTogetherManager = LocalListenTogetherManager.current
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = false // Listen Together guests have the same controls as the host
 
     val scope = rememberCoroutineScope()
 

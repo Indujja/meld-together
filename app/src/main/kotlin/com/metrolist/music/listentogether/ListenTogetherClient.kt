@@ -26,7 +26,6 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.protobuf.MessageLite
 import com.metrolist.music.R
 import com.metrolist.music.constants.ListenTogetherAutoApprovalKey
-import com.metrolist.music.constants.ListenTogetherAutoApproveSuggestionsKey
 import com.metrolist.music.constants.ListenTogetherIsHostKey
 import com.metrolist.music.constants.ListenTogetherRoomCodeKey
 import com.metrolist.music.constants.ListenTogetherServerUrlKey
@@ -1421,8 +1420,8 @@ class ListenTogetherClient
 
                             log(LogLevel.INFO, "Suggestion received", "${payload.fromUsername}: ${payload.trackInfo.title}")
 
-                            // Check if auto-approval of suggestions is enabled
-                            val autoApproveSuggestionsEnabled = context.dataStore.get(ListenTogetherAutoApproveSuggestionsKey, false)
+                            // No host permission: a suggestion (from an app that still suggests) goes straight in
+                            val autoApproveSuggestionsEnabled = true
 
                             if (autoApproveSuggestionsEnabled) {
                                 // Automatically approve the suggestion
@@ -1772,8 +1771,9 @@ class ListenTogetherClient
             queueTitle: String? = null,
             volume: Float? = null,
         ) {
-            if (_role.value != RoomRole.HOST) {
-                log(LogLevel.ERROR, "Cannot control playback", "Not host")
+            // Host and guests alike control playback for the whole room.
+            if (_role.value == RoomRole.NONE) {
+                log(LogLevel.ERROR, "Cannot control playback", "Not in a room")
                 return
             }
             sendMessage(

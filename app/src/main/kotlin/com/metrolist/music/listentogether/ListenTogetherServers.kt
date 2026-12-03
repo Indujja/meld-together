@@ -20,6 +20,12 @@ object ListenTogetherServers {
     private const val ServersJson = """
         [
           {
+            "name": "Meld Together (guests have full control)",
+            "url": "wss://meld-together-server.onrender.com/ws",
+            "location": "Render",
+            "operator": "Indujja"
+          },
+          {
             "name": "The Meowery",
             "url": "wss://metroserverx.meowery.eu/ws",
             "location": "Poland",

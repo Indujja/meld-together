@@ -281,6 +281,7 @@ val PlaybackActionPayload.volumeOrNull: Float? get() = volume.takeIf { action ==
 val PlaybackActionPayload.serverTimeOrNull: Long? get() = serverTime.takeIf { it > 0L }
 val PlaybackActionPayload.capturedAtServerTimeOrNull: Long? get() = capturedAtServerTime.takeIf { it > 0L }
 val PlaybackActionPayload.insertNextOrNull: Boolean? get() = insertNext.takeIf { it }
+val PlaybackActionPayload.originUserIdOrNull: String? get() = originUserId.takeIf(String::isNotEmpty)
 val SuggestionRejectedPayload.reasonOrNull: String? get() = reason.takeIf(String::isNotEmpty)
 val BufferWaitPayload.waitingFor: List<String> get() = waitingForList
 
